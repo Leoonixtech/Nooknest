@@ -1,6 +1,6 @@
 # NookNest
 
-NookNest is an Android application designed for downloading YouTube videos directly to your device as MP4, MP3, or MOV files. Built with a focus on simplicity and a modern interface, it gives you quick access to your favorite media offline without unnecessary clutter.
+NookNest is an Android application designed for downloading YouTube videos directly on-device as MP4, MP3, or MOV files, it gives you quick access to your favorite media offline without unnecessary clutter or shady sites
 
 ![NookNest Screenshots](nooknest%20screenshots.png)
 
@@ -39,10 +39,6 @@ NookNest is an Android application designed for downloading YouTube videos direc
 ## Acknowledgments
 
 NookNest was developed with the assistance of **Gemini 4 Neon** as a collaborative tool for brainstorming, troubleshooting, and refining code—built thoughtfully rather than fully vibe-coded.
-
-## License
-
-This project is open source. Please refer to the [LICENSE](LICENSE) file for more details.
 
 ## Disclaimer
 
