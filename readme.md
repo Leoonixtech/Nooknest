@@ -34,7 +34,7 @@ NookNest is an Android application designed for downloading YouTube videos direc
 
 3. Select your desired format (MP4, MP3, or MOV) or use your saved defaults.
 
-4. Tap **Download** and track or manage the file in the Downloads section.
+4. Tap **Download** and track or manage the file in the Library section.
 
 ## Acknowledgments
 
