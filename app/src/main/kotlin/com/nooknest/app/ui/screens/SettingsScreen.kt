@@ -384,7 +384,7 @@ fun SettingsScreen(
                   .padding(horizontal = 12.dp, vertical = 5.dp),
               ) {
                 Text(
-                  text = "v1.0",
+                  text = "v.1.1",
                   style = MaterialTheme.typography.labelMedium,
                   color = cs.onPrimaryContainer,
                 )
