@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -114,7 +115,7 @@ class NooknestViewModel(application: Application) : AndroidViewModel(application
     if (raw.isBlank()) return
     fetchJob?.cancel()
     fetchJob = viewModelScope.launch {
-      val s = settings.value
+      val s = settingsRepo.settings.first()
       _fetch.update {
         it.copy(
           urlInput = raw,

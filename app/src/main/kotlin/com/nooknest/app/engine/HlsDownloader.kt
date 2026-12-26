@@ -14,6 +14,7 @@ import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import kotlin.math.roundToInt
 
 data class HlsAudioTrack(
   val groupId: String,
@@ -74,7 +75,7 @@ object HlsDownloader {
           if (nextUrl.startsWith("http")) {
             val resMatch = attrResRegex.find(line)
             val height = resMatch?.groupValues?.getOrNull(2)?.toIntOrNull() ?: 0
-            val fps = attrFpsRegex.find(line)?.groupValues?.getOrNull(1)?.toFloatOrNull()?.toInt() ?: 0
+            val fps = attrFpsRegex.find(line)?.groupValues?.getOrNull(1)?.toFloatOrNull()?.roundToInt() ?: 0
             val bw = attrBwRegex.find(line)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
             val codecs = attrCodecsRegex.find(line)?.groupValues?.getOrNull(1).orEmpty()
             if (height > 0) {

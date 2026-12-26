@@ -18,16 +18,45 @@ import java.nio.ByteBuffer
  */
 object Mp4Muxer {
 
-  private class Source(val extractor: MediaExtractor, val muxTrack: Int) {
+  private class Source(
+    val extractor: MediaExtractor,
+    val muxTrack: Int,
+    val isVideo: Boolean,
+    val basePtsUs: Long,
+  ) {
     var done = false
-    var firstPtsUs: Long = -1L
-    var lastNormalizedPtsUs: Long = 0L
+    var lastAudioPtsUs: Long = 0L
 
     fun currentNormalizedPts(): Long {
       val raw = extractor.sampleTime
       if (raw < 0L) return Long.MAX_VALUE
-      if (firstPtsUs < 0L) firstPtsUs = raw
-      return (raw - firstPtsUs).coerceAtLeast(0L)
+      return (raw - basePtsUs).coerceAtLeast(0L)
+    }
+  }
+
+  /**
+   * Scans the initial samples of a track (up to ~1.5-4s) to find the true minimum presentation
+   * timestamp, handling both B-frame open-GOP lead-in and non-zero MPEG-TS starting PTS.
+   */
+  private fun findMinPtsUs(file: File, trackIndex: Int, maxSamples: Int = 96): Long {
+    val probe = MediaExtractor()
+    return try {
+      probe.setDataSource(file.absolutePath)
+      probe.selectTrack(trackIndex)
+      var minPts = Long.MAX_VALUE
+      var count = 0
+      while (count < maxSamples) {
+        val t = probe.sampleTime
+        if (t < 0L) break
+        if (t < minPts) minPts = t
+        count++
+        if (!probe.advance()) break
+      }
+      if (minPts == Long.MAX_VALUE) 0L else minPts
+    } catch (_: Throwable) {
+      0L
+    } finally {
+      runCatching { probe.release() }
     }
   }
 
@@ -44,37 +73,71 @@ object Mp4Muxer {
     val muxer = MediaMuxer(output.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
     var started = false
     try {
-      val sources = mutableListOf<Source>()
+      data class PendingTrack(
+        val file: File,
+        val trackIndex: Int,
+        val isVideo: Boolean,
+        val minPtsUs: Long,
+        val format: MediaFormat,
+      )
+
+      val pending = mutableListOf<PendingTrack>()
       var durationUs = fallbackDurationUs
       var maxInput = 6 * 1024 * 1024
 
-      fun addTracks(file: File, prefix: String, onlyFirst: Boolean) {
-        val ex = MediaExtractor().also { extractors += it }
-        ex.setDataSource(file.absolutePath)
-        for (i in 0 until ex.trackCount) {
-          val f = ex.getTrackFormat(i)
-          val mime = f.getString(MediaFormat.KEY_MIME) ?: continue
-          if (!mime.startsWith(prefix)) continue
-          ex.selectTrack(i)
-          if (f.containsKey(MediaFormat.KEY_DURATION)) {
-            durationUs = maxOf(durationUs, f.getLong(MediaFormat.KEY_DURATION))
+      fun probeTrack(file: File, prefix: String) {
+        val ex = MediaExtractor()
+        try {
+          ex.setDataSource(file.absolutePath)
+          for (i in 0 until ex.trackCount) {
+            val f = ex.getTrackFormat(i)
+            val mime = f.getString(MediaFormat.KEY_MIME) ?: continue
+            if (!mime.startsWith(prefix)) continue
+            if (f.containsKey(MediaFormat.KEY_DURATION)) {
+              durationUs = maxOf(durationUs, f.getLong(MediaFormat.KEY_DURATION))
+            }
+            if (f.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
+              maxInput = maxOf(maxInput, f.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE))
+            }
+            val minPts = findMinPtsUs(file, i)
+            pending += PendingTrack(
+              file = file,
+              trackIndex = i,
+              isVideo = prefix == "video/",
+              minPtsUs = minPts,
+              format = f,
+            )
+            return
           }
-          if (f.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
-            maxInput = maxOf(maxInput, f.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE))
-          }
-          sources += Source(ex, muxer.addTrack(f))
-          if (onlyFirst) return
+        } finally {
+          runCatching { ex.release() }
         }
       }
 
       if (audio == null) {
-        addTracks(video, "video/", true)
-        addTracks(video, "audio/", true)
+        probeTrack(video, "video/")
+        probeTrack(video, "audio/")
       } else {
-        addTracks(video, "video/", true)
-        addTracks(audio, "audio/", true)
+        probeTrack(video, "video/")
+        probeTrack(audio, "audio/")
       }
-      require(sources.isNotEmpty()) { "No tracks to mux" }
+      require(pending.isNotEmpty()) { "No tracks to mux" }
+
+      // Keep shared base timestamp when video+audio come from the same container to preserve A/V offset;
+      // normalize each track independently when combining separate DASH/HLS files.
+      val sharedBaseUs = if (audio == null) pending.minOf { it.minPtsUs } else -1L
+      val sources = pending.map { pt ->
+        val ex = MediaExtractor().also { extractors += it }
+        ex.setDataSource(pt.file.absolutePath)
+        ex.selectTrack(pt.trackIndex)
+        val muxTrack = muxer.addTrack(pt.format)
+        Source(
+          extractor = ex,
+          muxTrack = muxTrack,
+          isVideo = pt.isVideo,
+          basePtsUs = if (sharedBaseUs >= 0L) sharedBaseUs else pt.minPtsUs,
+        )
+      }
 
       muxer.start()
       started = true
@@ -95,13 +158,14 @@ object Mp4Muxer {
           continue
         }
         val rawPts = ex.sampleTime
-        if (next.firstPtsUs < 0L && rawPts >= 0L) next.firstPtsUs = rawPts
-        val normalized = if (rawPts >= 0L && next.firstPtsUs >= 0L) {
-          (rawPts - next.firstPtsUs).coerceAtLeast(next.lastNormalizedPtsUs)
+        val shifted = if (rawPts >= 0L) (rawPts - next.basePtsUs).coerceAtLeast(0L) else 0L
+        // Preserve true out-of-order B-frame presentation timestamps for video tracks (supported
+        // natively by Android MediaMuxer on API 29+); only enforce monotonicity on audio tracks.
+        val normalized = if (next.isVideo) {
+          shifted
         } else {
-          next.lastNormalizedPtsUs
+          shifted.coerceAtLeast(next.lastAudioPtsUs).also { next.lastAudioPtsUs = it }
         }
-        next.lastNormalizedPtsUs = normalized
 
         info.offset = 0
         info.size = size
